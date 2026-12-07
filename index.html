@@ -509,22 +509,28 @@ function boot(data) {
   $('#lname').textContent = D.seasons[0].name || 'League';
   document.title = (D.seasons[0].name || 'League') + ' League';
   const S0 = D.seasons[0], when = new Date(D.fetched);
-  $('#status').innerHTML = `${esc(S0.season)} season · ${S0.liveWeek ? 'week ' + S0.liveWeek + ' in progress' : S0.status === 'complete' ? 'final' : 'week ' + (S0.weeks.at(-1)?.week || 0)}<br>Updated ${when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  $('#status').innerHTML = `${esc(S0.season)} season · ${S0.liveWeek ? 'week ' + S0.liveWeek + ' in progress' : S0.status === 'complete' ? 'final' : 'week ' + (S0.weeks.at(-1)?.week || 0)}<br>${D.live ? 'Live from Sleeper · ' : ''}Updated ${when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
   $('#foot').innerHTML = `Data from the Sleeper API, ${D.seasons.length} seasons (${esc(D.seasons.at(-1).season)} to ${esc(S0.season)}). <button class="btn" id="refresh" style="margin-left:8px">Refresh from Sleeper</button> <span id="rmsg"></span>`;
-  $('#refresh').addEventListener('click', () => live(S0.leagueId, true));
+  $('#refresh').addEventListener('click', () => live(S0.leagueId, 'button'));
   render();
 }
-async function live(id, quiet) {
-  const msg = quiet ? $('#rmsg') : $('#view');
-  msg.textContent = 'Fetching from Sleeper…';
-  try { const d = await Sleeper.loadLeagueHistory(id, { onProgress: m => (msg.textContent = 'Fetching ' + m + '…') }); store.set('league', id); boot(d); }
-  catch (e) { msg.textContent = quiet ? 'Live refresh isn’t available here. Showing the saved data.' : 'Couldn’t reach Sleeper: ' + e.message; }
+// mode: 'setup' (no saved data), 'button' (footer click), 'bg' (silent refresh after the snapshot shows)
+async function live(id, mode) {
+  const msg = mode === 'setup' ? $('#view') : mode === 'button' ? $('#rmsg') : null;
+  const say = t => { if (msg) msg.textContent = t; };
+  say('Fetching from Sleeper…');
+  try { const d = await Sleeper.loadLeagueHistory(id, { onProgress: m => say('Fetching ' + m + '…') }); d.live = true; store.set('league', id); boot(d); }
+  catch (e) { say(mode === 'button' ? 'Live refresh isn’t available here. Showing the saved data.' : 'Couldn’t reach Sleeper: ' + e.message); }
 }
 function setup() {
   $('#view').innerHTML = `<div class="setup card"><h2>Connect your league</h2><p class="lede">Paste your Sleeper league ID: the number in sleeper.com/leagues/&lt;ID&gt;.</p><form id="f"><label for="lid">League ID</label><input id="lid" inputmode="numeric" value="${esc(store.get('league') || '')}"><button class="btn">Load league</button></form></div>`;
-  $('#f').addEventListener('submit', e => { e.preventDefault(); live($('#lid').value.trim()); });
+  $('#f').addEventListener('submit', e => { e.preventDefault(); live($('#lid').value.trim(), 'setup'); });
 }
-fetch('data/league.json').then(r => r.ok ? r.json() : Promise.reject()).then(boot).catch(() => (store.get('league') ? live(store.get('league')) : setup()));
+// Show the saved snapshot at once, then try Sleeper directly. On a normal host (GitHub Pages) that
+// succeeds and the page goes live; inside a sandbox that blocks outside requests it quietly keeps the snapshot.
+fetch('data/league.json').then(r => r.ok ? r.json() : Promise.reject())
+  .then(d => { boot(d); live(d.seasons[0].leagueId, 'bg'); })
+  .catch(() => (store.get('league') ? live(store.get('league'), 'setup') : setup()));
 }
 </script>
 </body>

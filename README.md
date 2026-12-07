@@ -23,8 +23,12 @@ node scripts/fetch-data.mjs 1315604720248688640
 
 This needs Node 18 or later. Behind an HTTP proxy, add `NODE_USE_ENV_PROXY=1`. The script follows `previous_league_id` back through every season.
 
-## Running it
+## Hosting on GitHub Pages
 
-Serve the folder: `python3 -m http.server`, then open http://localhost:8000. Opening `index.html` straight from disk can't load the JSON. The folder also works as-is on GitHub Pages.
+The page is static, so GitHub Pages can serve it straight from the repo: **Settings → Pages → Deploy from a branch**, branch `main`, folder `/ (root)`. Pages on a private repo needs a paid GitHub plan; on a free plan, make the repo public first.
 
-On a normal web host, the **Refresh from Sleeper** button in the footer reloads everything live from Sleeper. Without a `data/league.json`, the page asks for a league ID and fetches it live.
+On Pages, the page shows `data/league.json` straight away, then reloads everything live from Sleeper, so it's always current. The snapshot is only the fallback.
+
+## Running it locally
+
+Serve the folder with `python3 -m http.server`, then open http://localhost:8000. Opening `index.html` straight from disk can't load the JSON.
