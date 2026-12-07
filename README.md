@@ -8,6 +8,7 @@ Views:
 - **Race**: a bump chart of each team's standings place after each week, or its running points against the league average.
 - **Weekly scores**: a heatmap of every score, shaded by where it ranked that week, plus a plot of average against consistency.
 - **Luck**: points for against points against, wins above or below expected, and all-play records.
+- **Volatility**: each team's variance index (SD of weekly scores ÷ average), plus bust % and boom %. A bust is a week more than one league standard deviation below the league's season average; a boom is more than one above it. Includes a dot plot of every weekly score against those thresholds.
 - **Matchups**: every game for any week, plus the season's closest games, blowouts and shootouts.
 - **History**: champions, an all-time table, each manager's finish by season, a head-to-head matrix and league records.
 

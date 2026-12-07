@@ -106,7 +106,7 @@ footer{color:var(--muted);font-size:13px}
     </div>
     <div class="seasons" id="seasons" role="group" aria-label="Season"></div>
     <nav class="tabs" id="tabs" aria-label="Views">
-      <a href="#standings">Standings</a><a href="#race">Race</a><a href="#weekly">Weekly scores</a><a href="#luck">Luck</a><a href="#matchups">Matchups</a><a href="#history">History</a>
+      <a href="#standings">Standings</a><a href="#race">Race</a><a href="#weekly">Weekly scores</a><a href="#luck">Luck</a><a href="#volatility">Volatility</a><a href="#matchups">Matchups</a><a href="#history">History</a>
     </nav>
   </div>
   <svg class="wave" viewBox="0 0 1200 46" preserveAspectRatio="none" aria-hidden="true"><path d="M0 30 Q75 10 150 30 T300 30 T450 30 T600 30 T750 30 T900 30 T1050 30 T1200 30 V46 H0Z" fill="var(--bg)"/></svg>
@@ -124,7 +124,7 @@ const f2 = n => n.toFixed(2);
 const sgn = n => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(1);
 const rec = (w, l, t) => w + '–' + l + (t ? '–' + t : '');
 const store = { get(k) { try { return localStorage.getItem('mermaids:' + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem('mermaids:' + k, v); } catch (e) {} } };
-const VIEWS = ['standings', 'race', 'weekly', 'luck', 'matchups', 'history'];
+const VIEWS = ['standings', 'race', 'weekly', 'luck', 'volatility', 'matchups', 'history'];
 
 let D = null, season = null, sel = store.get('sel'), names = {};
 const statsCache = {};
@@ -179,7 +179,17 @@ function seasonStats(S) {
   }
   list.sort(standCmp).forEach((t, i) => t.rank = i + 1);
   [...list].sort((a, b) => b.power - a.power).forEach((t, i) => t.prank = i + 1);
-  const out = { T, list, games, weeks: rankHist, regWeeks: S.settings.playoffStart ? S.settings.playoffStart - 1 : null };
+  // League-wide distribution of completed regular-season scores, for bust/boom thresholds.
+  const pool = list.flatMap(t => t.games.map(g => g.pts));
+  const lgMean = pool.length ? pool.reduce((a, b) => a + b, 0) / pool.length : 0;
+  const lgSd = pool.length ? Math.sqrt(pool.reduce((s, v) => s + (v - lgMean) ** 2, 0) / pool.length) : 0;
+  const bustLine = lgMean - lgSd, boomLine = lgMean + lgSd;
+  for (const t of list) {
+    t.vi = t.avg ? t.sd / t.avg : 0;
+    t.busts = t.games.filter(g => g.pts < bustLine).length; t.booms = t.games.filter(g => g.pts > boomLine).length;
+    t.bustPct = t.gp ? t.busts / t.gp : 0; t.boomPct = t.gp ? t.booms / t.gp : 0;
+  }
+  const out = { T, list, games, weeks: rankHist, lgMean, lgSd, bustLine, boomLine, regWeeks: S.settings.playoffStart ? S.settings.playoffStart - 1 : null };
   statsCache[S.season] = out;
   return out;
 }
@@ -382,6 +392,61 @@ function bindLuck(S, st) {
   document.querySelectorAll('.side[data-u]').forEach(r => r.addEventListener('click', () => select(r.dataset.u)));
 }
 
+function vVolatility(S, st) {
+  const L = st.list; if (st.weeks.length < 2) return `<h2>Not enough games yet</h2><p class="lede">Volatility needs at least two completed weeks.</p>`;
+  const byVI = [...L].sort((a, b) => b.vi - a.vi), wild = byVI[0], calm = byVI.at(-1);
+  const bust = [...L].sort((a, b) => b.bustPct - a.bustPct || a.avg - b.avg)[0], boom = [...L].sort((a, b) => b.boomPct - a.boomPct || b.avg - a.avg)[0];
+  const pct = v => Math.round(v * 100) + '%';
+  const k = store.get('vsort') || 'vi';
+  const key = { vi: t => -t.vi, avg: t => -t.avg, sd: t => -t.sd, bust: t => -t.bustPct, boom: t => -t.boomPct, lo: t => -t.lo, hi: t => -t.hi, team: t => t.team.toLowerCase() }[k] || (t => -t.vi);
+  const rows = [...L].sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : 0; });
+  const cols = [['team', 'Team', 'l'], ['avg', 'Avg'], ['sd', 'SD', 'hide-s'], ['vi', 'Var. index'], ['bust', 'Bust %'], ['boom', 'Boom %', 'hide-s'], ['lo', 'Floor', 'hide-s'], ['hi', 'Ceiling', 'hide-s']];
+  return `<h2>${esc(wild.team)} are the league's wildest ride, with a variance index of ${wild.vi.toFixed(3)}</h2>
+  <p class="lede">How much each team's score swings from week to week, and how often it falls off a cliff. ${esc(calm.team)} are the steadiest at ${calm.vi.toFixed(3)}. A bust is any week below ${f1(st.bustLine)} points, more than one standard deviation under the league's ${esc(S.season)} average of ${f1(st.lgMean)}.</p>
+  <div class="kpis">
+    <div class="kpi"><span>Most volatile</span><b>${wild.vi.toFixed(3)}</b><span class="who">${esc(wild.team)}</span> <span>· SD ${f1(wild.sd)} on ${f1(wild.avg)} avg</span></div>
+    <div class="kpi"><span>Steadiest</span><b>${calm.vi.toFixed(3)}</b><span class="who">${esc(calm.team)}</span> <span>· SD ${f1(calm.sd)} on ${f1(calm.avg)} avg</span></div>
+    <div class="kpi"><span>Bust most often</span><b class="neg">${pct(bust.bustPct)}</b><span class="who">${esc(bust.team)}</span> <span>· ${bust.busts} of ${bust.gp} weeks</span></div>
+    <div class="kpi"><span>Boom most often</span><b class="pos">${pct(boom.boomPct)}</b><span class="who">${esc(boom.team)}</span> <span>· ${boom.booms} of ${boom.gp} weeks above ${f1(st.boomLine)}</span></div>
+  </div>
+  <div class="card"><h3 style="margin-top:0">Every weekly score, most volatile team first</h3><div class="fig" id="strip" style="min-height:${L.length * 30 + 70}px"></div>
+  <p class="note">Each dot is one week. Pink dots are busts, green dots are booms, and the dark tick is the team's average. The shaded band on the left is bust territory.</p></div>
+  <h3>Volatility table</h3>
+  <div class="card scroll"><table id="vt"><thead><tr>${cols.map(c => `<th data-k="${c[0]}" class="${c[2] || ''}" title="Sort">${c[1]}${k === c[0] ? ' ▾' : ''}</th>`).join('')}</tr></thead><tbody>${rows.map(t => `<tr data-u="${esc(t.uid)}" class="${t.uid === sel ? 'sel' : ''}"><td class="l">${teamCell(t)}</td><td>${f1(t.avg)}</td><td class="hide-s">${f1(t.sd)}</td><td><b>${t.vi.toFixed(3)}</b></td><td class="${t.bustPct >= 0.25 ? 'neg' : ''}">${pct(t.bustPct)} <span class="note hide-s">(${t.busts})</span></td><td class="hide-s ${t.boomPct >= 0.25 ? 'pos' : ''}">${pct(t.boomPct)} <span class="note">(${t.booms})</span></td><td class="hide-s">${f1(t.lo)}</td><td class="hide-s">${f1(t.hi)}</td></tr>`).join('')}</tbody></table></div>
+  <p class="note"><b>Variance index</b> = a team's standard deviation of weekly scores ÷ its average weekly score. It measures swing relative to the team's own scoring level: 0.15 is very steady, 0.30 is all over the place. <b>Bust %</b> is the share of weeks scoring below the league's season average minus one league standard deviation (${f1(st.lgMean)} − ${f1(st.lgSd)} = ${f1(st.bustLine)}). <b>Boom %</b> is the same rule above the average (over ${f1(st.boomLine)}). Completed regular-season weeks only.</p>`;
+}
+function bindVolatility(S, st) {
+  document.querySelectorAll('#vt th[data-k]').forEach(th => th.addEventListener('click', () => { store.set('vsort', th.dataset.k); render(); }));
+  const el = $('#strip'); if (!el) return;
+  const L = [...st.list].sort((a, b) => b.vi - a.vi);
+  chart(el, (W, H) => {
+    const narrow = W < 520, padL = narrow ? 84 : 190, padR = 16, padT = 26, padB = 34;
+    const all = L.flatMap(t => t.games.map(g => g.pts)), mn = Math.min(...all, st.bustLine) - 5, mx = Math.max(...all, st.boomLine) + 5;
+    const X = v => padL + (v - mn) / (mx - mn) * (W - padL - padR), rh = (H - padT - padB) / L.length, Y = i => padT + rh * (i + 0.5);
+    const s = (mx - mn) / (narrow ? 3 : 6), m = Math.pow(10, Math.floor(Math.log10(s))), stp = [1, 2, 5, 10].map(q => q * m).find(q => q >= s);
+    let g = `<rect x="${padL}" y="${padT}" width="${Math.max(0, X(st.bustLine) - padL)}" height="${H - padT - padB}" fill="var(--neg)" opacity=".09"/>`;
+    for (let v = Math.ceil(mn / stp) * stp; v <= mx; v += stp) g += `<line x1="${X(v)}" x2="${X(v)}" y1="${padT}" y2="${H - padB}" stroke="var(--faint)"/><text x="${X(v)}" y="${H - padB + 16}" font-size="11" text-anchor="middle" fill="var(--muted)">${Math.round(v)}</text>`;
+    g += `<line x1="${X(st.bustLine)}" x2="${X(st.bustLine)}" y1="${padT}" y2="${H - padB}" stroke="var(--neg)" stroke-dasharray="4 3"/><text x="${X(st.bustLine)}" y="${padT - 8}" font-size="12" font-weight="600" text-anchor="middle" fill="var(--neg)">Bust ${Math.round(st.bustLine)}</text>`;
+    g += `<line x1="${X(st.boomLine)}" x2="${X(st.boomLine)}" y1="${padT}" y2="${H - padB}" stroke="var(--pos)" stroke-dasharray="4 3"/><text x="${X(st.boomLine)}" y="${padT - 8}" font-size="12" font-weight="600" text-anchor="middle" fill="var(--pos)">Boom ${Math.round(st.boomLine)}</text>`;
+    g += `<text x="${(padL + W - padR) / 2}" y="${H - 4}" font-size="12" text-anchor="middle" fill="var(--muted)">Weekly points</text>`;
+    g += L.map((t, i) => {
+      const on = t.uid === sel, y = Y(i), nm = narrow ? t.owner.slice(0, 10) : (t.team.length > 24 ? t.team.slice(0, 23) + '…' : t.team);
+      return `<g class="srow" data-u="${esc(t.uid)}" style="cursor:pointer"><rect x="0" y="${y - rh / 2}" width="${W}" height="${rh}" fill="${on ? 'var(--coral)' : 'transparent'}" opacity="${on ? .12 : 0}"/>
+        <text x="${padL - 10}" y="${y + 4}" text-anchor="end" font-size="12" font-weight="${on ? 700 : 500}" fill="${on ? 'var(--coral)' : 'var(--ink)'}">${esc(nm)}</text>
+        <line x1="${X(t.lo)}" x2="${X(t.hi)}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="2"/>
+        ${t.games.map(gm => { const c = gm.pts < st.bustLine ? 'var(--neg)' : gm.pts > st.boomLine ? 'var(--pos)' : 'var(--ghost)'; return `<circle class="wk" cx="${X(gm.pts)}" cy="${y}" r="5" fill="${c}" stroke="var(--card)" stroke-width="1.5" data-t="${gm.week}|${gm.pts}"/>`; }).join('')}
+        <line x1="${X(t.avg)}" x2="${X(t.avg)}" y1="${y - 8}" y2="${y + 8}" stroke="${on ? 'var(--coral)' : 'var(--ink)'}" stroke-width="3" stroke-linecap="round"/></g>`;
+    }).join('');
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly scores per team, with bust and boom thresholds">${g}</svg>`;
+    el.querySelectorAll('.srow').forEach(r => {
+      const t = L.find(z => z.uid === r.dataset.u);
+      r.addEventListener('pointermove', e => { const d = e.target.dataset && e.target.dataset.t; if (d) { const [w, p] = d.split('|'); showTip(e, `<b>${esc(t.team)}</b> · week ${esc(w)}<br>${esc(p)} pts${+p < st.bustLine ? ' · bust' : +p > st.boomLine ? ' · boom' : ''}`); } else showTip(e, `<b>${esc(t.team)}</b><br>Variance index ${t.vi.toFixed(3)} · bust ${Math.round(t.bustPct * 100)}%<br>Avg ${f1(t.avg)} · SD ${f1(t.sd)}`); });
+      r.addEventListener('pointerleave', hideTip);
+      r.addEventListener('click', () => select(t.uid));
+    });
+  });
+}
+
 function vMatchups(S, st) {
   const wks = S.weeks.map(w => w.week); if (!wks.length) return `<h2>No games yet</h2>`;
   let wk = +store.get('wk-' + S.season) || wks.at(-1); if (!wks.includes(wk)) wk = wks.at(-1);
@@ -483,11 +548,12 @@ function render() {
   $('#seasons').style.visibility = view === 'history' ? 'hidden' : '';
   document.querySelectorAll('#tabs a').forEach(a => { const v = a.getAttribute('href').slice(1); a.href = '#' + v + (v !== 'history' && season !== D.seasons[0].season ? '-' + season : ''); a.toggleAttribute('aria-current', v === view); if (v === view) a.setAttribute('aria-current', 'page'); });
   const st = seasonStats(S);
-  const html = { standings: vStandings, race: vRace, weekly: vWeekly, luck: vLuck, matchups: vMatchups, history: vHistory }[view](S, st);
+  const html = { standings: vStandings, race: vRace, weekly: vWeekly, luck: vLuck, volatility: vVolatility, matchups: vMatchups, history: vHistory }[view](S, st);
   $('#view').innerHTML = (view !== 'history' && S.season !== D.seasons[0].season ? `<p class="note" style="margin:0">Looking back at ${esc(S.season)} · <a href="#${view}" style="color:var(--coral)">back to ${esc(D.seasons[0].season)}</a></p>` : '') + html;
   if (view === 'race') drawRace(S, st);
   if (view === 'weekly') bindWeekly(S, st);
   if (view === 'luck') bindLuck(S, st);
+  if (view === 'volatility') bindVolatility(S, st);
   document.querySelectorAll('#view tr[data-u], #view .side[data-u]:not([style*="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"])').forEach(r => r.addEventListener('click', () => select(r.dataset.u)));
   document.querySelectorAll('#stand th[data-k]').forEach(th => { if (['last', 'form', 'streak'].includes(th.dataset.k)) return; th.addEventListener('click', () => { store.set('sort', th.dataset.k); render(); }); });
   document.querySelectorAll('[data-race]').forEach(b => b.addEventListener('click', () => { store.set('race', b.dataset.race); render(); }));
